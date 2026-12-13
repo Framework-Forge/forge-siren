@@ -15,6 +15,7 @@
   let settingsHeight = $state(500);
   let settings = $state(false);
   let adminTab = $state(false);
+  let standaloneAdmin = $state(null);
   let names = $state(['', '', '']);
   let heldKey = '';
   let draft = $state(null);
@@ -75,12 +76,13 @@
   }
   async function send(endpoint, data = {}) {
     if (preview) return demo(endpoint, data) || { ok: true };
+    const vehiclePanel = !standaloneAdmin;
     try {
       const response = await fetch(`https://${window.GetParentResourceName()}/${endpoint}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify(data),
       });
       const result = await response.json();
-      if (['adminGet', 'adminSave'].includes(endpoint) && result?.ok) state.admin = result;
+      if (vehiclePanel && ['adminGet', 'adminSave'].includes(endpoint) && result?.ok) state.admin = result;
       return result;
     } catch (error) {
       console.warn('[Forge Siren] Painel indisponível:', error.message);
@@ -147,6 +149,13 @@
   }
   function keydown(event) {
     if (event.defaultPrevented) return;
+    if (standaloneAdmin) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!event.repeat) send('close');
+      }
+      return;
+    }
     if (preview && keyMatches(event, state.keys.panel)) { event.preventDefault(); state.focused = !state.focused; return; }
     if (!state.visible || !state.focused) return;
     if (state.editing) {
@@ -181,13 +190,17 @@
   function reserveDrivingKeys(event) {
     // Space is the vehicle handbrake, not activation of the last clicked
     // button. Cancel the browser default before child button handlers run.
-    if (state.visible && state.focused && event.key === ' '
+    if (!standaloneAdmin && state.visible && state.focused && event.key === ' '
         && !(event.target instanceof HTMLInputElement) && !event.target?.isContentEditable) {
       event.preventDefault();
     }
   }
   onMount(() => {
     function receive(event) {
+      if (event.data?.type === 'forge-siren:standaloneAdmin') {
+        standaloneAdmin = event.data.admin ?? null;
+        return;
+      }
       const next = receiveState(event.data);
       if (!next) return;
       if ((!next.visible || !next.focused) && (state.horn || state.manual || heldKey || state.focused && state.megaphone)) release();
@@ -214,7 +227,19 @@
 
 <svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={keydown} onkeyup={keyup} onblur={release} onpointermove={moveGesture} onpointerup={endGesture} onpointercancel={endGesture} />
 
-{#if state.visible}
+{#if standaloneAdmin}
+  <section class="standalone-admin hardware" aria-labelledby="standalone-admin-title">
+    <div class="settings-heading">
+      <div><span class="eyebrow">FORGE SIREN</span><h1 id="standalone-admin-title">Megafone da cidade.</h1></div>
+      <button class="small-button" onclick={() => send('close')} aria-label="Fechar configurações">×</button>
+    </div>
+    {#if standaloneAdmin.allowed}
+      <AdminMegaphone data={standaloneAdmin} onsave={(data) => send('adminSave', data)} onreload={() => send('adminGet')} />
+    {:else}
+      <p class="admin-warning" role="status">Seu acesso à configuração global foi revogado.</p>
+    {/if}
+  </section>
+{:else if state.visible}
   {#if state.editing && draft}
     <section class="layout-toolbar hardware" aria-label="Ajustar posição e tamanho">
       <div><strong>AJUSTAR PAINEL</strong><p>Arraste o painel · canto para tamanho · setas para ajuste fino</p></div>

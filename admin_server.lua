@@ -37,6 +37,13 @@ local function snapshot(player)
         maxRange = maxRange, revision = revision, epoch = epoch }
 end
 
+exports('CanOpenForgeBossPanel', function(player, opening)
+    if GetInvokingResource() ~= 'forge-boss' or type(player) ~= 'number' or player <= 0 then return false end
+    local result = snapshot(player)
+    if not result.allowed then return false end
+    return true, opening == true and result or nil
+end)
+
 local function apply()
     -- Replicated convars hydrate late joiners and PMA restarts without new loops.
     -- voice_megaphoneMaxRange remains the operator's independent hard ceiling.

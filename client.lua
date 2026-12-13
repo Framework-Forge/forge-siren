@@ -8,6 +8,7 @@ local focused, paused, lastPayload, notice = false, false, nil, ''
 local tracked, pendingBags, bindings, accessModels = {}, {}, {}, {}
 local staticUI, publish, reconcile, publishScheduled
 local adminUI, adminGeneration, loadAdmin = { allowed = false }, 0, nil
+local standaloneAdmin = false
 local controls = { 80, 81, 82, 83, 84, 85, 86, 172 }
 -- Share driving keys with the game, but keep cursor movement/clicks out of
 -- camera look, drive-by attacks and mouse steering (including aircraft).
@@ -181,6 +182,7 @@ local function releaseHeld()
 end
 
 local function setFocus(value)
+    if standaloneAdmin then return end
     local wasFocused = focused
     releaseHeld()
     focused = value == true and activeVehicle ~= nil and controlledVehicle() == activeVehicle
@@ -251,20 +253,42 @@ publish = function(force)
     if encoded ~= lastPayload or force then lastPayload = encoded SendNUIMessage(payload) end
 end
 
-loadAdmin = function(cb)
-    if not focused or layoutEditing or not activeVehicle or controlledVehicle() ~= activeVehicle
-        or not pr_lib.callback then if cb then cb({ ok = false }) end return end
+local function canEditAdmin()
+    return standaloneAdmin or (focused and not layoutEditing and activeVehicle and controlledVehicle() == activeVehicle)
+end
+
+local function updateAdmin(result)
+    adminUI = result
+    if standaloneAdmin then
+        SendNUIMessage({ type = 'forge-siren:standaloneAdmin', admin = result })
+    else
+        queuePublish()
+    end
+end
+
+local function closeStandaloneAdmin()
+    standaloneAdmin = false
     adminGeneration = adminGeneration + 1
-    local generation, vehicle = adminGeneration, activeVehicle
+    adminUI = { allowed = false }
+    pauseGuardUntil = GetGameTimer() + 250
+    blockPauseMenu()
+    SetNuiFocus(false, false)
+    SetNuiFocusKeepInput(false)
+    SendNUIMessage({ type = 'forge-siren:standaloneAdmin' })
+end
+
+loadAdmin = function(cb)
+    if not canEditAdmin() or not pr_lib.callback then if cb then cb({ ok = false }) end return end
+    adminGeneration = adminGeneration + 1
+    local generation = adminGeneration
     CreateThread(function()
         local ok, result = pcall(pr_lib.callback.await, 'forge-siren:server:adminGetMegaphone', 10000)
-        if generation ~= adminGeneration or not focused or controlledVehicle() ~= vehicle then
+        if generation ~= adminGeneration or not canEditAdmin() then
             if cb then cb({ ok = false, error = 'Painel fechado.' }) end
             return
         end
         if ok and type(result) == 'table' and result.ok == true then
-            adminUI = result
-            queuePublish()
+            updateAdmin(result)
         end
         if cb then cb(ok and type(result) == 'table' and result or { ok = false, error = 'Servidor indisponivel.' }) end
     end)
@@ -423,7 +447,7 @@ end
 local function bind(name, description, pressed, released)
     bindings[name] = pr_lib.addKeybind({
         name = name, description = description, defaultKey = config.controls[name],
-        onPressed = function() if not focused then pressed() end end, onReleased = released,
+        onPressed = function() if not focused and not standaloneAdmin then pressed() end end, onReleased = released,
     })
 end
 bind('policeLights', 'Forge Siren: ligar/desligar luzes', function() action('lights') end)
@@ -440,6 +464,7 @@ bindings.panel = pr_lib.addKeybind({
     onPressed = function() reconcile() setFocus(not focused) end,
 })
 RegisterCommand(config.ui.command, function(_, args)
+    if standaloneAdmin then return end
     reconcile()
     if args and (args[1] == 'ajustar' or args[1] == 'layout') then
         setFocus(true)
@@ -447,29 +472,65 @@ RegisterCommand(config.ui.command, function(_, args)
         queuePublish()
     else setFocus(not focused) end
 end, false)
-RegisterNUICallback('ready', function(_, cb) lastPayload = nil publish(true) cb({ ok = true }) end)
-RegisterNUICallback('close', function(_, cb) setFocus(false) cb({ ok = true }) end)
+
+exports('OpenAdminPanel', function(policy, active, finish)
+    if GetInvokingResource() ~= 'forge-boss' or type(policy) ~= 'table' or policy.allowed ~= true
+        or type(policy.settings) ~= 'table'
+        or active == nil or finish == nil then return false end
+    local function stillActive()
+        local ok, pending = pcall(active)
+        return ok and pending == true
+    end
+    CreateThread(function()
+        Wait(0)
+        local ok, result = pcall(function()
+            if not stillActive() then return false end
+            if IsPauseMenuActive() then return 'Feche o menu de pausa para abrir o Forge Siren.' end
+            if focused then setFocus(false) end
+            standaloneAdmin = true
+            adminGeneration = adminGeneration + 1
+            SetNuiFocusKeepInput(false)
+            SetNuiFocus(true, true)
+            updateAdmin(policy)
+            return true
+        end)
+        if not ok then
+            print(('[forge-siren] Falha ao abrir a administração pelo Forge Boss: %s'):format(tostring(result)))
+            if standaloneAdmin then pcall(closeStandaloneAdmin) end
+        end
+        pcall(finish, ok and result or false)
+    end)
+    return true
+end)
+RegisterNUICallback('ready', function(_, cb)
+    lastPayload = nil
+    publish(true)
+    if standaloneAdmin then updateAdmin(adminUI) end
+    cb({ ok = true })
+end)
+RegisterNUICallback('close', function(_, cb)
+    if standaloneAdmin then closeStandaloneAdmin() else setFocus(false) end
+    cb({ ok = true })
+end)
 RegisterNUICallback('release', function(_, cb) releaseHeld() queuePublish() cb({ ok = true }) end)
 RegisterNUICallback('adminGet', function(_, cb) loadAdmin(cb) end)
 RegisterNUICallback('adminSave', function(data, cb)
-    if not focused or layoutEditing or not activeVehicle or controlledVehicle() ~= activeVehicle
-        or type(data) ~= 'table' or not pr_lib.callback then cb({ ok = false }) return end
-    local generation, vehicle = adminGeneration, activeVehicle
+    if not canEditAdmin() or type(data) ~= 'table' or not pr_lib.callback then cb({ ok = false }) return end
+    local generation = adminGeneration
     CreateThread(function()
         -- The server re-checks permission and every field; the NUI is not authority.
         local ok, result = pcall(pr_lib.callback.await, 'forge-siren:server:adminSaveMegaphone', 10000, data)
-        if generation == adminGeneration and focused and controlledVehicle() == vehicle
+        if generation == adminGeneration and canEditAdmin()
             and ok and type(result) == 'table' and result.ok == true then
-            adminUI = result
-            notify('MEGAFONE GLOBAL SALVO')
-            queuePublish()
+            if not standaloneAdmin then notify('MEGAFONE GLOBAL SALVO') end
+            updateAdmin(result)
         end
         cb(ok and type(result) == 'table' and result or { ok = false, error = 'Servidor indisponivel.' })
     end)
 end)
 RegisterNetEvent('forge-siren:client:megaphoneConfigChanged', function()
     if source ~= 65535 then return end
-    if focused then loadAdmin() end
+    if focused or standaloneAdmin then loadAdmin() end
 end)
 RegisterNUICallback('layoutEdit', function(data, cb)
     if not focused or not activeVehicle or controlledVehicle() ~= activeVehicle

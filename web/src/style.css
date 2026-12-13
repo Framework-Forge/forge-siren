@@ -61,6 +61,7 @@ button:focus-visible, input:focus-visible { outline: 1px solid #f8ac58; outline-
 .screw:after { content:''; position:absolute; width:4px; height:1px; background:#090b0c; top:2.5px; left:1px; transform:rotate(-35deg); }
 .top-left { top:15px;left:7px; }.top-right {top:15px;right:7px;}.bottom-left {bottom:15px;left:7px;}.bottom-right {bottom:15px;right:7px;}
 .settings { position:absolute; bottom:calc(100% + 12px); width:100%; padding:19px 21px 14px; }
+.standalone-admin { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); width:min(480px, calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto; padding:19px 21px 14px; }
 .settings-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
 .eyebrow { font-family:'Consolas',monospace; font-size:8px; color:#d69551; letter-spacing:1.8px; }
 h1 { font-size:19px; font-weight:500; color:#e3e2d7; margin:5px 0; letter-spacing:-.3px; }
